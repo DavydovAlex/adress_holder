@@ -297,7 +297,7 @@ class Row:
         elif isinstance(data, dict):
             data_dict = data
         else:
-            raise TypeError('Incorrect type for raw row data')
+            raise TypeError('Incorrect datatype for row')
         for column in self._columns:
             if column.name in data_dict:
                 row.append(column.convert_value(data_dict[column.name]))
@@ -307,14 +307,7 @@ class Row:
         self._data = self._transform(data)
 
     def get(self):
-        pass
-
-
-
-
-
-
-
+        return self._data
 
 class Table:
 
@@ -380,9 +373,13 @@ class Table:
             raise ValueError('Set of columns must have one and only one primary key')
         self._columns = value
 
-    def read_data(self, data: Iterable):
+    def set_data(self, data: Iterable):
+        self._data.clear()
         for row in data:
-            print(Row(self._columns, row).data)
+            self._data.append(Row(self._columns, row))
+
+    def get_data(self):
+        return self._data
 
 
     def get_create_table_sql(self) -> str:

@@ -3,8 +3,10 @@ from tables_config.ADDR_OBJ import ADDR_OBJ
 from tables_config.archive import Archive
 
 arc = Archive(r'D:\gar\gar_xml.zip')
-ADDR_OBJ.read_data(arc.get_data(ADDR_OBJ.data_file_pattern,
+ADDR_OBJ.set_data(arc.get_data(ADDR_OBJ.data_file_pattern,
                                 ADDR_OBJ.data_file_folder))
+for row in ADDR_OBJ.get_data():
+    print(row.data)
 # print(ADDR_OBJ.name)
 # print(ADDR_OBJ.comment)
 # print(ADDR_OBJ.data_file_folder)
