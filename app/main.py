@@ -1,178 +1,84 @@
-import os
-from extract.extractor import Extractor
-from xsdreader.xsd import Xsd
-from xsdreader.xml import Xml
-from pathlib import Path
-from xsdreader.sql import QueryGenerator
-import psycopg2
 import logging
-from sqlalchemy import create_engine, text, Engine, insert, select
-from sqlalchemy.orm import declarative_base, registry, Session
-from models import AddressObject, Base, Assotiator, AddressTypes, AddressParams,\
-    AdmHierarchy, ObjectLevels, ParamTypes, Address
-from sqlalchemy.sql.functions import current_date
+import os
+import time
+
+from db_worker.database import Database
+from gar.archive import GarArchive
+from gar.exceptions import GarStructureError
+from gar.models import GAR_XML_MODELS
+from gar.xml_reader import XmlReader
 
 
-def create_schema(engine: Engine, schema_name):
-    with engine.connect() as connection:
-        drop_schema_sql = text('DROP SCHEMA IF EXISTS {} cascade;'.format(schema_name))
-        connection.execute(drop_schema_sql)
-        create_schema_sql = text('CREATE SCHEMA IF NOT EXISTS {};'.format(schema_name))
-        connection.execute(create_schema_sql)
-        connection.commit()
+def setup_logging() -> None:
+  logging.basicConfig(
+      level=logging.INFO,
+      format="%(asctime)s [%(levelname)s] %(message)s",
+  )
 
 
-def create_table(xsd: Xsd, tablename, connection: psycopg2.extensions.connection):
-    with connection.cursor() as cursor:
-        create_table_sql = QueryGenerator.create_table(xsd, tablename)
-        cursor.execute(create_table_sql)
-        connection.commit()
-        logging.info("Table '{}' was succesfully created".format(tablename))
-        logging.info(create_table_sql)
+def load_gar_raw_tables(db: Database, archive_path: str, region: str) -> None:
+  """Проверяет структуру архива ГАР и перезаливает все сырые таблицы в БД с нуля."""
+  # 1. Проверяем архив до того, как трогать базу данных
+  archive = GarArchive(
+      archive_path=archive_path,
+      region=region,
+      models=GAR_XML_MODELS,
+  )
+  archive.validate_structure()
+  logging.info(f"Структура архива ОК. Найдено файлов: {len(archive.model_paths)}")
+
+  # 2. Пересоздаём схему пользователя и таблицы ГАР с нуля
+  db.recreate_schema()
+  db.create_tables(GAR_XML_MODELS)
+  logging.info(f"Схема '{db.user}' и таблицы ГАР готовы")
+
+  # 3. Потоково читаем XML из архива и заливаем в PostgreSQL через COPY
+  total_start = time.perf_counter()
+
+  for model in GAR_XML_MODELS:
+    start_time = time.perf_counter()
+    logging.info(f"Загрузка {model.__tablename__}...")
+
+    with archive.open_xml(model) as xml_stream:
+      reader = XmlReader(model=model, source=xml_stream)
+
+      rows_count = 0
+      with db.session() as session:
+        for bunch in reader.iter_bunch(batch_size=50000):
+          db.copy_rows(session, model, bunch)
+          rows_count += len(bunch)
+
+    elapsed = time.perf_counter() - start_time
+    logging.info(
+        f"Готово: {model.__tablename__} — {rows_count} строк за"
+        f" {elapsed:.2f} сек."
+    )
+
+  total_elapsed = time.perf_counter() - total_start
+  logging.info(f"Полная загрузка ГАР завершена за {total_elapsed:.2f} сек.")
 
 
-def fill_table(xml: Xml, tablename, connection: psycopg2.extensions.connection, bunch_size):
-    rows_count = 0
-    for rows in xml.get_rows_bunch_iter(bunch_size):
-        rows_count += len(rows)
-        with connection.cursor() as cursor:
-            insert_rows_sql = QueryGenerator.insert_rows(rows, tablename)
-            cursor.execute(insert_rows_sql)
-            connection.commit()
-    logging.info('В таблицу {} было добавлено {} строк'.format(tablename, rows_count))
+def main() -> None:
+  setup_logging()
+  db = Database.from_env()
+
+  # Этап 1: загрузка сырых таблиц из архива ГАР
+  load_gar_raw_tables(
+      db=db,
+      archive_path=os.environ["GAR_XML_ARCHIVE"],
+      region=os.environ["GAR_REGION"],
+  )
+
+  # Этап 2: сборка итоговых витрин адресов (добавим следующим шагом)
+  # build_address_views(db)
 
 
-def result_table_sql():
-    sql = '''
-    CREATE TABLE address_info as
-    select ao.objectid,
-           ao.objectguid,
-           ao.name,
-           ao.typename,
-           ao.level,
-           ah.path,
-           '' fullpath
-      from addr_obj ao
-        JOIN adm_hierarchy ah on ao.objectid = ah.objectid
-        left join (select * from addr_obj_params aop 
-         join param_types pt on pt.id =aop.typeid 
-                    and pt.code='CODE') p on p.objectid=ao.objectid
-    where ao.isactual = 1
-          and ah.isactive = 1
-    '''
-
-
-if __name__ == '__main__':
-    logging.basicConfig(level=logging.INFO, filename="/data/log.log", filemode="w")
-    try:
-        DB = os.environ.get('POSTGRES_DB')
-        USER = os.environ.get('POSTGRES_USER')
-        PASSWORD = os.environ.get('POSTGRES_PASSWORD')
-        HOST = os.environ.get('POSTGRES_HOST')
-
-        ex = Extractor()
-        ex.extract()
-        extracted_object = ex.extracted_object
-        logging.info("Archives have been extracted")
-
-        engine = create_engine("postgresql+psycopg2://{user}:{password}@{host}/{dbname}".
-                               format(user=USER, password=PASSWORD, host=HOST, dbname=DB))
-        create_schema(engine, USER)
-        logging.info('Schema {} created'.format(USER))
-        Base.metadata.create_all(engine)
-
-        AddressObject.associate_dir(extracted_object, 'ADDR_OBJ')
-        AddressTypes.associate_dir(extracted_object, 'ADDR_OBJ_TYPES')
-        AddressParams.associate_dir(extracted_object, 'ADDR_OBJ_PARAMS')
-        AdmHierarchy.associate_dir(extracted_object, 'ADM_HIERARCHY')
-        ObjectLevels.associate_dir(extracted_object, 'OBJECT_LEVELS')
-        ParamTypes.associate_dir(extracted_object, 'PARAM_TYPES')
-
-        for model in Assotiator.get_models():
-            dir_ = model.get_directory()
-            #Base.metadata.create_all(engine, )
-            xsd = Xsd(Path(extracted_object.path) / Path(dir_.name) / Path(dir_.xsd))
-            xml = Xml(xsd, Path(extracted_object.path) / Path(dir_.name) / Path(dir_.xml))
-
-            rows_count = 0
-            with Session(bind=engine) as db:
-                for rows in xml.iter_bunch(50000):
-                    rows_count += len(rows)
-                    model_rows = model.initialize(rows)
-                    db.add_all(model_rows)
-                    db.commit()
-            logging.info("Table {} created".format(model.__tablename__))
-            logging.info(QueryGenerator.create_table(xsd, model.__tablename__))
-            logging.info("Added {} rows into {}".format(rows_count, model.__tablename__))
-        with (Session(bind=engine) as db):
-            kladr = db.query(AddressParams.objectid, AddressParams.value). \
-                select_from(AddressParams). \
-                join(ParamTypes, ParamTypes.id == AddressParams.typeid). \
-                filter(ParamTypes.code == 'CODE'). \
-                filter(AddressParams.enddate > current_date()).subquery()
-            addresses = db.query(AddressObject.id,
-                                 AddressObject.objectid,
-                                 AddressObject.objectguid,
-                                 AddressObject.name,
-                                 AddressObject.typename,
-                                 AddressObject.level
-                                 ). \
-                filter(AddressObject.isactive == 1). \
-                filter(AddressObject.isactual == 1)
-            query = db.query(AddressObject.id,
-                             AddressObject.objectid,
-                             AddressObject.objectguid,
-                             AddressObject.name,
-                             AddressObject.typename,
-                             AddressObject.level,
-                             kladr.c.value,
-                             AdmHierarchy.path
-                             ).select_from(AddressObject). \
-                join(AdmHierarchy, AddressObject.objectid == AdmHierarchy.objectid). \
-                join(kladr, kladr.c.objectid == AddressObject.objectid). \
-                filter(AddressObject.isactive == 1). \
-                filter(AddressObject.isactual == 1). \
-                filter(AdmHierarchy.isactive == 1)
-            for row in query.all():
-                if row.level == '1':
-                    continue
-                path_list = row.path.split('.')
-                fullpath = []
-                for address in path_list:
-                    address_row = addresses.filter(AddressObject.objectid == address).all()
-                    if len(address_row) == 0:
-                        logging.warning('Для addr_obj.id = {} не удалось ' \
-                                        'составить адресную цепочку, по пути {}'.\
-                                        format(row.id, row.path))
-                    elif len(address_row) > 1:
-                        logging.warning('Для addr_obj.id= {} элемент цепочки objectid ={} ' \
-                                        'имеет больше одной актуальной записи'. \
-                                        format(row.id, address))
-                    else:
-                        if address_row[0].level == '1':
-                            continue
-                        else:
-                            fullpath.append('{} {}'.format(address_row[0].typename, address_row[0].name))
-                addr_obj = Address(id=row.id,
-                                   objectid=row.objectid,
-                                   objectguid=row.objectguid,
-                                   name=row.name,
-                                   kladr=row.value,
-                                   typename=row.typename,
-                                   level=row.level,
-                                   path=', '.join(fullpath))
-                db.add(addr_obj)
-                db.commit()
-
-    except Exception as e:
-        logging.exception(str(e))
-        logging.info("Исправьте ошибки и перезапустите контейнеры:\n"
-                     "  Выполните последовательно команды:\n"
-                     "      docker compose down\n"
-                     "      docker compose up -d")
-        raise
-
-    logging.info('''
-    Выполнение программы завершилось успешно:
-    Для получения файла дампа выполните следующие команды:
-    ''')
+if __name__ == "__main__":
+  try:
+    main()
+  except GarStructureError as e:
+    logging.error(f"[ОШИБКА СТРУКТУРЫ ГАР] {e}")
+    logging.error(
+        "Схема выгрузки не совпадает с моделями в gar/models/xml_models.py."
+    )
+    raise

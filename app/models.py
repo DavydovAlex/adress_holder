@@ -1,15 +1,18 @@
+from datetime import date
 from sqlalchemy.orm import DeclarativeBase
-from sqlalchemy import Column, Integer, String, BigInteger, Date, Boolean
+from sqlalchemy import Column, Integer, String, BigInteger, Date, Boolean, Text
 from extract.extractor import ExtractedObject, Directory
 from xsdreader.xsd import Xsd
 from pathlib import Path
+from typing import Optional
 from xsdreader.xml import DataRow,DataColumn
+from sqlalchemy.orm import Mapped, mapped_column
 
 
 
-
-class Base(DeclarativeBase): pass
-
+class Base(DeclarativeBase):
+    __abstract__ = True
+    pk_id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
 
 class Assotiator:
     _extracted_object: ExtractedObject
@@ -44,93 +47,129 @@ class Initiator:
 class AddressObject(Base, Assotiator, Initiator):
     __tablename__ = 'addr_obj'
 
-    id = Column(name='id', type_=BigInteger, primary_key=True, quote=True)
-    objectid = Column(name='objectid', type_=BigInteger, quote=True)
-    objectguid = Column(name='objectguid', type_=String(36), quote=True)
-    changeid = Column(name='changeid', type_=BigInteger, quote=True)
-    name = Column(name='name', type_=String(250), quote=True)
-    typename = Column(name='typename', type_=String(50), quote=True)
-    level = Column(name='level', type_=String(50), quote=True)
-    opertypeid = Column(name='opertypeid', type_=Integer, quote=True)
-    previd = Column(name='previd', type_=BigInteger, quote=True)
-    nextid = Column(name='nextid', type_=BigInteger, quote=True)
-    updatedate = Column(name='updatedate', type_=Date, quote=True)
-    startdate = Column(name='startdate', type_=Date, quote=True)
-    enddate = Column(name='enddate', type_=Date, quote=True)
-    isactual = Column(name='isactual', type_=Integer, quote=True)
-    isactive = Column(name='isactive', type_=Integer, quote=True)
+    id: Mapped[int] = mapped_column(Integer, index=True)
+    objectid: Mapped[int] = mapped_column(BigInteger, index=True)
+    objectguid: Mapped[str] = mapped_column(String(36))
+    changeid: Mapped[int] = mapped_column(BigInteger)
+    name: Mapped[str] = mapped_column(String(250))
+    typename: Mapped[str] = mapped_column(String(50))
+    level: Mapped[str] = mapped_column(String(10))  # в XSD maxLength="10"
+    opertypeid: Mapped[int] = mapped_column(Integer)
+    previd: Mapped[Optional[int]] = mapped_column(BigInteger)
+    nextid: Mapped[Optional[int]] = mapped_column(BigInteger)
+    updatedate: Mapped[date] = mapped_column(Date)
+    startdate: Mapped[date] = mapped_column(Date)
+    enddate: Mapped[date] = mapped_column(Date)
+    isactual: Mapped[int] = mapped_column(Integer)
+    isactive: Mapped[int] = mapped_column(Integer)
 
 class AddressTypes(Base, Assotiator, Initiator):
     __tablename__ = 'addr_obj_types'
 
-    id = Column(name='id', type_=Integer, primary_key=True, quote=True)
-    level = Column(name='level', type_=Integer, quote=True)
-    shortname = Column(name='shortname', type_=String(50), quote=True)
-    name = Column(name='name', type_=String(250), quote=True)
-    desc = Column(name='desc', type_=String(250), quote=True)
-    updatedate = Column(name='updatedate', type_=Date, quote=True)
-    startdate = Column(name='startdate', type_=Date, quote=True)
-    enddate = Column(name='enddate', type_=Date, quote=True)
-    isactive = Column(name='isactive', type_=Boolean, quote=True)
+    id: Mapped[int] = mapped_column(Integer, index=True)
+    level: Mapped[int] = mapped_column(Integer)
+    shortname: Mapped[str] = mapped_column(String(50))
+    name: Mapped[str] = mapped_column(String(250))
+    desc: Mapped[Optional[str]] = mapped_column(String(250))
+    updatedate: Mapped[date] = mapped_column(Date)
+    startdate: Mapped[date] = mapped_column(Date)
+    enddate: Mapped[date] = mapped_column(Date)
+    isactive: Mapped[bool] = mapped_column(Boolean)
+
 
 class AddressParams(Base, Assotiator, Initiator):
     __tablename__ = 'addr_obj_params'
 
-    id = Column(name='id', type_=BigInteger, primary_key=True, quote=True)
-    objectid = Column(name='objectid', type_=BigInteger, quote=True)
-    changeid = Column(name='changeid', type_=BigInteger, quote=True)
-    changeidend = Column(name='changeidend', type_=BigInteger, quote=True)
-    typeid = Column(name='typeid', type_=Integer, quote=True)
-    value = Column(name='value', type_=String(8000), quote=True)
-    updatedate = Column(name='updatedate', type_=Date, quote=True)
-    startdate = Column(name='startdate', type_=Date, quote=True)
-    enddate = Column(name='enddate', type_=Date, quote=True)
+    id: Mapped[int] = mapped_column(BigInteger, index=True)
+    objectid: Mapped[int] = mapped_column(BigInteger, index=True)
+    changeid: Mapped[Optional[int]] = mapped_column(BigInteger)
+    changeidend: Mapped[int] = mapped_column(BigInteger)
+    typeid: Mapped[int] = mapped_column(Integer)
+    value: Mapped[str] = mapped_column(String(8000))
+    updatedate: Mapped[date] = mapped_column(Date)
+    startdate: Mapped[date] = mapped_column(Date)
+    enddate: Mapped[date] = mapped_column(Date)
 
 class AdmHierarchy(Base, Assotiator, Initiator):
     __tablename__ = 'adm_hierarchy'
 
-    id = Column(name='id', type_=BigInteger, primary_key=True, quote=True)
-    objectid = Column(name='objectid', type_=BigInteger, quote=True)
-    parentobjid = Column(name='parentobjid', type_=BigInteger, quote=True)
-    changeid = Column(name='changeid', type_=BigInteger, quote=True)
-    regioncode = Column(name='regioncode', type_=String(4), quote=True)
-    areacode = Column(name='areacode', type_=String(4), quote=True)
-    citycode = Column(name='citycode', type_=String(4), quote=True)
-    placecode = Column(name='placecode', type_=String(4), quote=True)
-    plancode = Column(name='plancode', type_=String(4), quote=True)
-    streetcode = Column(name='streetcode', type_=String(4), quote=True)
-    previd = Column(name='previd', type_=BigInteger, quote=True)
-    nextid = Column(name='nextid', type_=BigInteger, quote=True)
-    updatedate = Column(name='updatedate', type_=Date, quote=True)
-    startdate = Column(name='startdate', type_=Date, quote=True)
-    enddate = Column(name='enddate', type_=Date, quote=True)
-    isactive = Column(name='isactive', type_=Integer, quote=True)
-    path = Column(name='path', type_=String, quote=True)
+    id: Mapped[int] = mapped_column(BigInteger, index=True)
+    objectid: Mapped[int] = mapped_column(BigInteger, index=True)
+    parentobjid: Mapped[Optional[int]] = mapped_column(BigInteger, index=True)
+    changeid: Mapped[int] = mapped_column(BigInteger)
+    regioncode: Mapped[Optional[str]] = mapped_column(String(4))
+    areacode: Mapped[Optional[str]] = mapped_column(String(4))
+    citycode: Mapped[Optional[str]] = mapped_column(String(4))
+    placecode: Mapped[Optional[str]] = mapped_column(String(4))
+    plancode: Mapped[Optional[str]] = mapped_column(String(4))
+    streetcode: Mapped[Optional[str]] = mapped_column(String(4))
+    previd: Mapped[Optional[int]] = mapped_column(BigInteger)
+    nextid: Mapped[Optional[int]] = mapped_column(BigInteger)
+    updatedate: Mapped[date] = mapped_column(Date)
+    startdate: Mapped[date] = mapped_column(Date)
+    enddate: Mapped[date] = mapped_column(Date)
+    isactive: Mapped[int] = mapped_column(Integer)
+    path: Mapped[str] = mapped_column(Text)
 
 
 class ObjectLevels(Base, Assotiator, Initiator):
     __tablename__ = 'object_levels'
 
-    level = Column(name='level', type_=Integer, primary_key=True, quote=True)
-    name = Column(name='name', type_=String(250), quote=True)
-    shortname = Column(name='shortname', type_=String(50), quote=True)
-    updatedate = Column(name='updatedate', type_=Date, quote=True)
-    startdate = Column(name='startdate', type_=Date, quote=True)
-    enddate = Column(name='enddate', type_=Date, quote=True)
-    isactive = Column(name='isactive', type_=Boolean, quote=True)
-
+    level: Mapped[int] = mapped_column(Integer, index=True)
+    name: Mapped[str] = mapped_column(String(250))
+    shortname: Mapped[Optional[str]] = mapped_column(String(50))
+    updatedate: Mapped[date] = mapped_column(Date)
+    startdate: Mapped[date] = mapped_column(Date)
+    enddate: Mapped[date] = mapped_column(Date)
+    isactive: Mapped[bool] = mapped_column(Boolean)
 
 class ParamTypes(Base, Assotiator, Initiator):
     __tablename__ = 'param_types'
 
-    id = Column(name='id', type_=Integer, primary_key=True, quote=True)
-    name = Column(name='name', type_=String(50), quote=True)
-    code = Column(name='code', type_=String(50), quote=True)
-    desc = Column(name='desc', type_=String(120), quote=True)
-    updatedate = Column(name='updatedate', type_=Date, quote=True)
-    startdate = Column(name='startdate', type_=Date, quote=True)
-    enddate = Column(name='enddate', type_=Date, quote=True)
-    isactive = Column(name='isactive', type_=Boolean, quote=True)
+    id: Mapped[int] = mapped_column(Integer, index=True)
+    name: Mapped[str] = mapped_column(String(50))
+    code: Mapped[str] = mapped_column(String(50))
+    desc: Mapped[Optional[str]] = mapped_column(String(120))
+    updatedate: Mapped[date] = mapped_column(Date)
+    startdate: Mapped[date] = mapped_column(Date)
+    enddate: Mapped[date] = mapped_column(Date)
+    isactive: Mapped[bool] = mapped_column(Boolean)
+
+class Houses(Base, Assotiator, Initiator):
+    __tablename__ = "as_houses"
+
+    id: Mapped[int] = mapped_column(BigInteger, index=True)
+    objectid: Mapped[int] = mapped_column(BigInteger, index=True)
+    objectguid: Mapped[str] = mapped_column(String(36), index=True)
+    changeid: Mapped[int] = mapped_column(BigInteger)
+    housenum: Mapped[Optional[str]] = mapped_column(String(50))
+    addnum1: Mapped[Optional[str]] = mapped_column(String(50))
+    addnum2: Mapped[Optional[str]] = mapped_column(String(50))
+    housetype: Mapped[Optional[int]] = mapped_column(Integer)
+    addtype1: Mapped[Optional[int]] = mapped_column(Integer)
+    addtype2: Mapped[Optional[int]] = mapped_column(Integer)
+    is_even: Mapped[Optional[bool]] = mapped_column(Boolean, index=True)
+    opertypeid: Mapped[int] = mapped_column(Integer)
+    previd: Mapped[Optional[int]] = mapped_column(BigInteger)
+    nextid: Mapped[Optional[int]] = mapped_column(BigInteger)
+    updatedate: Mapped[date] = mapped_column(Date)
+    startdate: Mapped[date] = mapped_column(Date)
+    enddate: Mapped[date] = mapped_column(Date)
+
+    isactual: Mapped[int] = mapped_column(Integer)
+    isactive: Mapped[int] = mapped_column(Integer)
+
+class HouseType(Base, Assotiator, Initiator):
+    __tablename__ = "as_house_types"
+
+    id: Mapped[int] = mapped_column(Integer, index=True)
+    name: Mapped[str] = mapped_column(String(50))
+    shortname: Mapped[Optional[str]] = mapped_column(String(50))
+    desc: Mapped[Optional[str]] = mapped_column(String(250))
+    updatedate: Mapped[date] = mapped_column(Date)
+    startdate: Mapped[date] = mapped_column(Date)
+    enddate: Mapped[date] = mapped_column(Date)
+    isactive: Mapped[bool] = mapped_column(Boolean)
 
 
 class Address(Base):
