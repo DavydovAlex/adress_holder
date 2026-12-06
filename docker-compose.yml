@@ -9,13 +9,13 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_HOST: postgres
       PYTHONUNBUFFERED: TRUE
-      GAR_XSD_ARCHIVE: ${GAR_XSD_ARCHIVE}
       GAR_XML_ARCHIVE: /data/xml.zip
       GAR_REGION: ${GAR_REGION}
+      OSM_ARCHIVE: /data/region.osm.pbf
     volumes:
       - ./app:/app
-      - ${GAR_XSD_ARCHIVE}:/data/xsd.zip
       - ${GAR_XML_ARCHIVE}:/data/xml.zip
+      - ${OSM_PATH}:/data/region.osm.pbf
       - ./data:/data
     depends_on:
       postgres:

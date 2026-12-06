@@ -6,7 +6,9 @@ from db_worker.database import Database
 from gar.archive import GarArchive
 from gar.exceptions import GarStructureError
 from gar.models import GAR_XML_MODELS
+from gar.view_builder import AddressViewBuilder
 from gar.xml_reader import XmlReader
+from osm import OsmBuilding, OsmPbfReader
 
 
 def setup_logging() -> None:
@@ -17,8 +19,7 @@ def setup_logging() -> None:
 
 
 def load_gar_raw_tables(db: Database, archive_path: str, region: str) -> None:
-  """Проверяет структуру архива ГАР и перезаливает все сырые таблицы в БД с нуля."""
-  # 1. Проверяем архив до того, как трогать базу данных
+  """Этап 1: проверка структуры архива ГАР и перезаливка сырых таблиц с нуля."""
   archive = GarArchive(
       archive_path=archive_path,
       region=region,
@@ -27,12 +28,10 @@ def load_gar_raw_tables(db: Database, archive_path: str, region: str) -> None:
   archive.validate_structure()
   logging.info(f"Структура архива ОК. Найдено файлов: {len(archive.model_paths)}")
 
-  # 2. Пересоздаём схему пользователя и таблицы ГАР с нуля
   db.recreate_schema()
   db.create_tables(GAR_XML_MODELS)
   logging.info(f"Схема '{db.user}' и таблицы ГАР готовы")
 
-  # 3. Потоково читаем XML из архива и заливаем в PostgreSQL через COPY
   total_start = time.perf_counter()
 
   for model in GAR_XML_MODELS:
@@ -58,19 +57,52 @@ def load_gar_raw_tables(db: Database, archive_path: str, region: str) -> None:
   logging.info(f"Полная загрузка ГАР завершена за {total_elapsed:.2f} сек.")
 
 
+def load_osm_buildings(db: Database, pbf_path: str) -> None:
+  """Этап 2: загрузка адресных объектов и координат из Geofabrik (.osm.pbf)."""
+  start_time = time.perf_counter()
+  logging.info("Подготовка таблицы osm_buildings...")
+
+  db.drop_tables([OsmBuilding])
+  db.create_tables([OsmBuilding])
+
+  reader = OsmPbfReader(pbf_path=pbf_path)
+  rows_count = 0
+
+  with db.session() as session:
+    for bunch in reader.iter_bunch(batch_size=50000):
+      db.copy_rows(session, OsmBuilding, bunch)
+      rows_count += len(bunch)
+
+  elapsed = time.perf_counter() - start_time
+  logging.info(
+      f"Готово: osm_buildings — загружено {rows_count} домов за"
+      f" {elapsed:.2f} сек."
+  )
+
+
 def main() -> None:
+  pipeline_start = time.perf_counter()
   setup_logging()
   db = Database.from_env()
 
-  # Этап 1: загрузка сырых таблиц из архива ГАР
+  # Этап 1: загрузка сырых таблиц ГАР (с полной очисткой схемы)
   load_gar_raw_tables(
       db=db,
       archive_path=os.environ["GAR_XML_ARCHIVE"],
       region=os.environ["GAR_REGION"],
   )
 
-  # Этап 2: сборка итоговых витрин адресов (добавим следующим шагом)
-  # build_address_views(db)
+  # Этап 2: загрузка адресных объектов из Geofabrik (.osm.pbf)
+  load_osm_buildings(
+      db=db,
+      pbf_path=os.environ["OSM_ARCHIVE"],
+  )
+
+  # Этап 3: сборка итоговых витрин address_objects и address_houses
+  AddressViewBuilder(db).build()
+
+  total_elapsed = time.perf_counter() - pipeline_start
+  logging.info(f"Весь пайплайн полностью завершён за {total_elapsed:.2f} сек.")
 
 
 if __name__ == "__main__":

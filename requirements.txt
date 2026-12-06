@@ -5,3 +5,4 @@ lxml==5.3.0
 SQLAlchemy==2.0.35
 psutil==6.0.0
 osmium==4.3.2
+shapely==2.2.0
