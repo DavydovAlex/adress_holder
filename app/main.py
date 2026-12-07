@@ -8,6 +8,14 @@ from gar.exceptions import GarStructureError
 from gar.models import GAR_XML_MODELS
 from gar.view_builder import AddressViewBuilder
 from gar.xml_reader import XmlReader
+from medical_areas import (
+    ExcelTableImporter,
+    MedicalDivision,
+    MedicalLpu,
+    MedicalSite,
+    MedicalSiteAddress,
+    MedicalSiteMatcher,
+)
 from osm import OsmBuilding, OsmPbfReader
 
 
@@ -80,29 +88,45 @@ def load_osm_buildings(db: Database, pbf_path: str) -> None:
   )
 
 
+def load_and_match_medical_areas(db: Database) -> None:
+  """Этап 4: импорт справочников участков из Excel и привязка домов ГАР + OSM."""
+  importer = ExcelTableImporter(db)
+  importer.load_many({
+      MedicalLpu: os.environ["MED_LPU_PATH"],
+      MedicalDivision: os.environ["MED_DIVISIONS_PATH"],
+      MedicalSite: os.environ["MED_SITES_PATH"],
+      MedicalSiteAddress: os.environ["MED_SITE_ADDRESS_PATH"],
+  })
+
+  MedicalSiteMatcher(db).match()
+
+
 def main() -> None:
   pipeline_start = time.perf_counter()
   setup_logging()
   db = Database.from_env()
 
-  # Этап 1: загрузка сырых таблиц ГАР (с полной очисткой схемы)
-  load_gar_raw_tables(
-      db=db,
-      archive_path=os.environ["GAR_XML_ARCHIVE"],
-      region=os.environ["GAR_REGION"],
-  )
+  # Этап 1: загрузка сырых таблиц ГАР (раскомментировать при обновлении архива ФНС)
+  # load_gar_raw_tables(
+  #     db=db,
+  #     archive_path=os.environ["GAR_XML_ARCHIVE"],
+  #     region=os.environ["GAR_REGION"],
+  # )
 
-  # Этап 2: загрузка адресных объектов из Geofabrik (.osm.pbf)
-  load_osm_buildings(
-      db=db,
-      pbf_path=os.environ["OSM_ARCHIVE"],
-  )
+  # Этап 2: загрузка домов из Geofabrik (раскомментировать при обновлении PBF)
+  # load_osm_buildings(
+  #     db=db,
+  #     pbf_path=os.environ["OSM_ARCHIVE"],
+  # )
 
-  # Этап 3: сборка итоговых витрин address_objects и address_houses
-  AddressViewBuilder(db).build()
+  # Этап 3: сборка витрин address_objects и address_houses (раскомментировать после этапов 1-2)
+  # AddressViewBuilder(db).build()
+
+  # Этап 4: импорт участков из Excel и привязка домов ГАР с координатами к участкам
+  load_and_match_medical_areas(db)
 
   total_elapsed = time.perf_counter() - pipeline_start
-  logging.info(f"Весь пайплайн полностью завершён за {total_elapsed:.2f} сек.")
+  logging.info(f"Весь пайплайн завершён за {total_elapsed:.2f} сек.")
 
 
 if __name__ == "__main__":

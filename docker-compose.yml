@@ -12,10 +12,18 @@ services:
       GAR_XML_ARCHIVE: /data/xml.zip
       GAR_REGION: ${GAR_REGION}
       OSM_ARCHIVE: /data/region.osm.pbf
+      MED_LPU_PATH: /data/lpu.xlsx
+      MED_DIVISIONS_PATH: /data/divisions.xlsx
+      MED_SITES_PATH: /data/sites.xlsx
+      MED_SITE_ADDRESS_PATH: /data/site_address.xlsx
     volumes:
       - ./app:/app
       - ${GAR_XML_ARCHIVE}:/data/xml.zip
       - ${OSM_PATH}:/data/region.osm.pbf
+      - ${MED_LPU_PATH}:/data/lpu.xlsx
+      - ${MED_DIVISIONS_PATH}:/data/divisions.xlsx
+      - ${MED_SITES_PATH}:/data/sites.xlsx
+      - ${MED_SITE_ADDRESS_PATH}:/data/site_address.xlsx
       - ./data:/data
     depends_on:
       postgres:
