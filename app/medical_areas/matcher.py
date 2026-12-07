@@ -30,160 +30,197 @@ class MedicalSiteMatcher:
 
   @staticmethod
   def _prepare_gar_houses(conn) -> None:
-      """Готовит временную таблицу домов ГАР с разобранным номером (число, литера, корпус)."""
+      """Готовит временную таблицу домов ГАР с индексами и статистикой для планировщика."""
       conn.execute(text("""
-                  CREATE TEMP TABLE _tmp_gar_houses ON COMMIT DROP AS
-                  SELECT
-                      ah.objectid AS house_objectid,
-                      ah.objectguid AS house_objectguid,
-                      ah.parent_objectid,
-                      ao.objectguid AS parent_fias_guid,
-                      ah.kladr_code,
-                      ah.fullpath,
-                      ah.house_full,
-                      ah.is_even,
-                      ah.lat,
-                      ah.lon,
-                      substring(coalesce(ah.housenum, '') from '^[0-9]+')::int AS h_num,
-                      lower(coalesce(substring(coalesce(ah.housenum, '') from '^[0-9]+([а-яa-z]+)'), '')) AS h_lit,
-                      substring(coalesce(ah.addnum1, '') from '^[0-9]+')::int AS h_block_num,
-                      _norm_house(concat_ws('', ah.housenum, ah.addnum1, ah.addnum2)) AS h_key_concat,
-                      _norm_house(concat_ws('/', NULLIF(ah.housenum, ''), NULLIF(ah.addnum1, ''))) AS h_key_slash
-                  FROM address_houses ah
-                  JOIN address_objects ao ON ao.objectid = ah.parent_objectid;
+              CREATE TEMP TABLE _tmp_gar_houses ON COMMIT DROP AS
+              SELECT
+                  ah.objectid AS house_objectid,
+                  ah.objectguid AS house_objectguid,
+                  ah.parent_objectid,
+                  ao.objectguid AS parent_fias_guid,
+                  ah.kladr_code,
+                  ah.fullpath,
+                  ah.house_full,
+                  ah.is_even,
+                  ah.lat,
+                  ah.lon,
+                  substring(coalesce(ah.housenum, '') from '^[0-9]+')::int AS h_num,
+                  lower(coalesce(substring(coalesce(ah.housenum, '') from '^[0-9]+([а-яa-z]+)'), '')) AS h_lit,
+                  substring(coalesce(ah.addnum1, '') from '^[0-9]+')::int AS h_block_num,
+                  _norm_house(concat_ws('', ah.housenum, ah.addnum1, ah.addnum2)) AS h_key_concat,
+                  _norm_house(concat_ws('/', NULLIF(ah.housenum, ''), NULLIF(ah.addnum1, ''))) AS h_key_slash
+              FROM address_houses ah
+              JOIN address_objects ao ON ao.objectid = ah.parent_objectid;
 
-                  CREATE INDEX idx_tmp_gh_guid ON _tmp_gar_houses (parent_fias_guid);
-                  CREATE INDEX idx_tmp_gh_exact ON _tmp_gar_houses (parent_fias_guid, h_key_concat);
-                  CREATE INDEX idx_tmp_gh_slash ON _tmp_gar_houses (parent_fias_guid, h_key_slash);
-                  CREATE INDEX idx_tmp_gh_num ON _tmp_gar_houses (parent_fias_guid, h_num);
-              """))
+              CREATE INDEX idx_tmp_gh_guid ON _tmp_gar_houses (parent_fias_guid);
+              CREATE INDEX idx_tmp_gh_exact ON _tmp_gar_houses (parent_fias_guid, h_key_concat);
+              CREATE INDEX idx_tmp_gh_slash ON _tmp_gar_houses (parent_fias_guid, h_key_slash);
+              CREATE INDEX idx_tmp_gh_num ON _tmp_gar_houses (parent_fias_guid, h_num);
+
+              ANALYZE _tmp_gar_houses;
+          """))
 
   @staticmethod
   def _classify_rules(conn) -> None:
-      """Классифицирует каждое правило из med_site_address по строгому приоритету."""
+      """Классифицирует правила и заранее вычисляет ключи поиска."""
       conn.execute(text("""
-                 CREATE TEMP TABLE _tmp_classified_rules ON COMMIT DROP AS
-                 SELECT
-                     r.id AS rule_id,
-                     r.site AS site_id,
-                     COALESCE(
-                         NULLIF(lower(btrim(r.street_fias)), ''),
-                         NULLIF(lower(btrim(r.city_fias)), '')
-                     ) AS target_fias_guid,
-                     r.house,
-                     r.houselit,
-                     r.block,
-                     r.building,
-                     r.house_numbs,
-                     r.house_range_begin,
-                     r.house_range_end,
-                     lower(btrim(coalesce(r.house_range_begin_lit, ''))) AS begin_lit,
-                     lower(btrim(coalesce(r.house_range_end_lit, ''))) AS end_lit,
-                     r.house_range_begin_block AS begin_block,
-                     r.house_range_end_block AS end_block,
-                     r.house_even,
-                     CASE
-                         WHEN r.house IS NOT NULL THEN 'SINGLE'
-                         WHEN r.house_numbs IS NOT NULL THEN 'LIST'
-                         WHEN r.house_range_begin IS NOT NULL OR r.house_range_end IS NOT NULL THEN 'RANGE'
-                         ELSE 'WHOLE_STREET'
-                     END AS rule_type
-                 FROM med_site_address r;
-             """))
+              CREATE TEMP TABLE _tmp_classified_rules ON COMMIT DROP AS
+              SELECT
+                  r.id AS rule_id,
+                  r.site AS site_id,
+                  COALESCE(
+                      NULLIF(lower(btrim(r.street_fias)), ''),
+                      NULLIF(lower(btrim(r.city_fias)), '')
+                  ) AS target_fias_guid,
+                  _norm_house(concat_ws('', r.house, r.houselit, r.block, r.building)) AS single_key_concat,
+                  _norm_house(concat_ws('/', NULLIF(r.house, ''), NULLIF(r.block::text, ''))) AS single_key_slash,
+                  r.house_numbs,
+                  r.house_range_begin,
+                  r.house_range_end,
+                  lower(btrim(coalesce(r.house_range_begin_lit, ''))) AS begin_lit,
+                  lower(btrim(coalesce(r.house_range_end_lit, ''))) AS end_lit,
+                  r.house_range_begin_block AS begin_block,
+                  r.house_range_end_block AS end_block,
+                  r.house_even,
+                  CASE
+                      WHEN r.house IS NOT NULL THEN 'SINGLE'
+                      WHEN r.house_numbs IS NOT NULL THEN 'LIST'
+                      WHEN r.house_range_begin IS NOT NULL OR r.house_range_end IS NOT NULL THEN 'RANGE'
+                      ELSE 'WHOLE_STREET'
+                  END AS rule_type
+              FROM med_site_address r;
+
+              CREATE INDEX idx_tmp_cr_type_guid ON _tmp_classified_rules (rule_type, target_fias_guid);
+              CREATE INDEX idx_tmp_cr_single ON _tmp_classified_rules (target_fias_guid, single_key_concat) WHERE rule_type = 'SINGLE';
+
+              ANALYZE _tmp_classified_rules;
+          """))
 
   @staticmethod
   def _match_and_insert_houses(conn) -> None:
-      """Разворачивает правила на реальные дома ГАР и заполняет витрину med_site_houses."""
+      """Разворачивает правила через B-tree индексы и заполняет витрину med_site_houses."""
+      # Разворачиваем списки домов во временную индексированную таблицу
+      conn.execute(text("""
+              CREATE TEMP TABLE _tmp_exploded_list ON COMMIT DROP AS
+              SELECT
+                  cr.rule_id,
+                  cr.site_id,
+                  cr.target_fias_guid,
+                  cr.house_even,
+                  _norm_house(item) AS item_norm
+              FROM _tmp_classified_rules cr
+              CROSS JOIN LATERAL unnest(regexp_split_to_array(cr.house_numbs, '[,;]+')) AS item
+              WHERE cr.rule_type = 'LIST'
+                AND cr.site_id IS NOT NULL
+                AND cr.target_fias_guid IS NOT NULL
+                AND _norm_house(item) IS NOT NULL;
+
+              CREATE INDEX idx_tmp_el_lookup ON _tmp_exploded_list (target_fias_guid, item_norm);
+              ANALYZE _tmp_exploded_list;
+          """))
+
       conn.execute(text("""
               CREATE TEMP TABLE _tmp_matched_pairs ON COMMIT DROP AS
-              WITH
-              m_single AS (
-                  SELECT cr.rule_id, cr.site_id, gh.house_objectid
-                  FROM _tmp_classified_rules cr
-                  JOIN _tmp_gar_houses gh
-                    ON gh.parent_fias_guid = cr.target_fias_guid
-                   AND (
-                       gh.h_key_concat = _norm_house(concat_ws('', cr.house, cr.houselit, cr.block, cr.building))
-                       OR gh.h_key_slash = _norm_house(concat_ws('/', NULLIF(cr.house, ''), NULLIF(cr.block::text, '')))
-                   )
-                  WHERE cr.rule_type = 'SINGLE'
-              ),
-              exploded_list AS (
-                  SELECT
-                      cr.rule_id,
-                      cr.site_id,
-                      cr.target_fias_guid,
-                      cr.house_even,
-                      _norm_house(item) AS item_norm
-                  FROM _tmp_classified_rules cr
-                  CROSS JOIN LATERAL unnest(regexp_split_to_array(cr.house_numbs, '[,;]+')) AS item
-                  WHERE cr.rule_type = 'LIST'
-                    AND _norm_house(item) IS NOT NULL
-              ),
-              m_list AS (
-                  SELECT el.rule_id, el.site_id, gh.house_objectid
-                  FROM exploded_list el
-                  JOIN _tmp_gar_houses gh
-                    ON gh.parent_fias_guid = el.target_fias_guid
-                   AND (gh.h_key_concat = el.item_norm OR gh.h_key_slash = el.item_norm)
-                  WHERE el.house_even IS NULL
+              -- 1а. Одиночный дом (по склейке)
+              SELECT cr.rule_id, cr.site_id, gh.house_objectid
+              FROM _tmp_classified_rules cr
+              JOIN _tmp_gar_houses gh
+                ON gh.parent_fias_guid = cr.target_fias_guid
+               AND gh.h_key_concat = cr.single_key_concat
+              WHERE cr.rule_type = 'SINGLE' AND cr.site_id IS NOT NULL
+
+              UNION
+
+              -- 1б. Одиночный дом (через дробь)
+              SELECT cr.rule_id, cr.site_id, gh.house_objectid
+              FROM _tmp_classified_rules cr
+              JOIN _tmp_gar_houses gh
+                ON gh.parent_fias_guid = cr.target_fias_guid
+               AND gh.h_key_slash = cr.single_key_slash
+              WHERE cr.rule_type = 'SINGLE'
+                AND cr.site_id IS NOT NULL
+                AND cr.single_key_slash <> cr.single_key_concat
+
+              UNION
+
+              -- 2а. Список домов (по склейке)
+              SELECT el.rule_id, el.site_id, gh.house_objectid
+              FROM _tmp_exploded_list el
+              JOIN _tmp_gar_houses gh
+                ON gh.parent_fias_guid = el.target_fias_guid
+               AND gh.h_key_concat = el.item_norm
+              WHERE el.house_even IS NULL
+                 OR el.house_even = 2
+                 OR (el.house_even = 1 AND gh.is_even IS TRUE)
+                 OR (el.house_even = 0 AND gh.is_even IS FALSE)
+
+              UNION
+
+              -- 2б. Список домов (через дробь)
+              SELECT el.rule_id, el.site_id, gh.house_objectid
+              FROM _tmp_exploded_list el
+              JOIN _tmp_gar_houses gh
+                ON gh.parent_fias_guid = el.target_fias_guid
+               AND gh.h_key_slash = el.item_norm
+              WHERE (el.house_even IS NULL
                      OR el.house_even = 2
                      OR (el.house_even = 1 AND gh.is_even IS TRUE)
-                     OR (el.house_even = 0 AND gh.is_even IS FALSE)
-              ),
-              m_range AS (
-                  SELECT cr.rule_id, cr.site_id, gh.house_objectid
-                  FROM _tmp_classified_rules cr
-                  JOIN _tmp_gar_houses gh
-                    ON gh.parent_fias_guid = cr.target_fias_guid
-                   AND gh.h_num IS NOT NULL
-                  WHERE cr.rule_type = 'RANGE'
-                    AND (cr.house_range_begin IS NULL OR cr.house_range_end IS NULL OR cr.house_range_begin <= cr.house_range_end)
-                    AND (
-                        cr.house_range_begin IS NULL
-                        OR gh.h_num > cr.house_range_begin
-                        OR (
-                            gh.h_num = cr.house_range_begin
-                            AND gh.h_lit >= cr.begin_lit
-                            AND (cr.begin_block IS NULL OR coalesce(gh.h_block_num, 0) >= cr.begin_block)
-                        )
-                    )
-                    AND (
-                        cr.house_range_end IS NULL
-                        OR gh.h_num < cr.house_range_end
-                        OR (
-                            gh.h_num = cr.house_range_end
-                            AND (cr.end_lit = '' OR gh.h_lit <= cr.end_lit)
-                            AND (cr.end_block IS NULL OR coalesce(gh.h_block_num, 0) <= cr.end_block)
-                        )
-                    )
-                    AND (
-                        cr.house_even IS NULL
-                        OR cr.house_even = 2
-                        OR (cr.house_even = 1 AND gh.is_even IS TRUE)
-                        OR (cr.house_even = 0 AND gh.is_even IS FALSE)
-                    )
-              ),
-              m_whole AS (
-                  SELECT cr.rule_id, cr.site_id, gh.house_objectid
-                  FROM _tmp_classified_rules cr
-                  JOIN _tmp_gar_houses gh
-                    ON gh.parent_fias_guid = cr.target_fias_guid
-                  WHERE cr.rule_type = 'WHOLE_STREET'
-                    AND (
-                        cr.house_even IS NULL
-                        OR cr.house_even = 2
-                        OR (cr.house_even = 1 AND gh.is_even IS TRUE)
-                        OR (cr.house_even = 0 AND gh.is_even IS FALSE)
-                    )
-              )
-              SELECT DISTINCT rule_id, site_id, house_objectid FROM m_single
+                     OR (el.house_even = 0 AND gh.is_even IS FALSE))
+
               UNION
-              SELECT DISTINCT rule_id, site_id, house_objectid FROM m_list
+
+              -- 3. Диапазон домов
+              SELECT cr.rule_id, cr.site_id, gh.house_objectid
+              FROM _tmp_classified_rules cr
+              JOIN _tmp_gar_houses gh
+                ON gh.parent_fias_guid = cr.target_fias_guid
+               AND gh.h_num IS NOT NULL
+              WHERE cr.rule_type = 'RANGE'
+                AND cr.site_id IS NOT NULL
+                AND (cr.house_range_begin IS NULL OR cr.house_range_end IS NULL OR cr.house_range_begin <= cr.house_range_end)
+                AND (
+                    cr.house_range_begin IS NULL
+                    OR gh.h_num > cr.house_range_begin
+                    OR (
+                        gh.h_num = cr.house_range_begin
+                        AND gh.h_lit >= cr.begin_lit
+                        AND (cr.begin_block IS NULL OR coalesce(gh.h_block_num, 0) >= cr.begin_block)
+                    )
+                )
+                AND (
+                    cr.house_range_end IS NULL
+                    OR gh.h_num < cr.house_range_end
+                    OR (
+                        gh.h_num = cr.house_range_end
+                        AND (cr.end_lit = '' OR gh.h_lit <= cr.end_lit)
+                        AND (cr.end_block IS NULL OR coalesce(gh.h_block_num, 0) <= cr.end_block)
+                    )
+                )
+                AND (
+                    cr.house_even IS NULL
+                    OR cr.house_even = 2
+                    OR (cr.house_even = 1 AND gh.is_even IS TRUE)
+                    OR (cr.house_even = 0 AND gh.is_even IS FALSE)
+                )
+
               UNION
-              SELECT DISTINCT rule_id, site_id, house_objectid FROM m_range
-              UNION
-              SELECT DISTINCT rule_id, site_id, house_objectid FROM m_whole;
+
+              -- 4. Вся улица целиком
+              SELECT cr.rule_id, cr.site_id, gh.house_objectid
+              FROM _tmp_classified_rules cr
+              JOIN _tmp_gar_houses gh
+                ON gh.parent_fias_guid = cr.target_fias_guid
+              WHERE cr.rule_type = 'WHOLE_STREET'
+                AND cr.site_id IS NOT NULL
+                AND (
+                    cr.house_even IS NULL
+                    OR cr.house_even = 2
+                    OR (cr.house_even = 1 AND gh.is_even IS TRUE)
+                    OR (cr.house_even = 0 AND gh.is_even IS FALSE)
+                );
+
+              CREATE INDEX idx_tmp_mp_rule ON _tmp_matched_pairs (rule_id);
+              ANALYZE _tmp_matched_pairs;
           """))
 
       conn.execute(text("""
@@ -239,6 +276,7 @@ class MedicalSiteMatcher:
               SET
                   matched_houses_count = COALESCE(rc.cnt, 0),
                   match_status = CASE
+                      WHEN r.site IS NULL THEN 'MISSING_SITE_ID'
                       WHEN COALESCE(rc.cnt, 0) > 0 THEN 'OK'
                       WHEN cr.rule_type = 'RANGE'
                            AND cr.house_range_begin IS NOT NULL
